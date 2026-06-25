@@ -1,19 +1,21 @@
 'use client';
 
-import { useState, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Pencil, Trash2, Check, ListTodo, Sparkles, Search, X } from 'lucide-react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
+import { motion, AnimatePresence, PanInfo } from 'framer-motion';
+import { Plus, Pencil, Trash2, Check, ListTodo, Sparkles, Search, X, CheckCheck, AlertTriangle, CalendarClock } from 'lucide-react';
 import { useStore } from '@/store';
 import { useToast } from '@/components/ui/Toast';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { DetailSheet } from '@/components/ui/DetailSheet';
 import { Input, Textarea, Select } from '@/components/ui/FormElements';
 import { ProgressBar } from '@/components/ui/Progress';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import { haptic } from '@/lib/haptics';
-import type { Category, Priority, Todo } from '@/types';
+import { useConfetti } from '@/lib/confetti';
+import type { Category, Priority, Todo, RecurringType } from '@/types';
 
 const CATEGORY_OPTIONS = [
   { value: 'pekerjaan', label: 'Pekerjaan' },
@@ -31,31 +33,94 @@ const PRIORITY_CHIP: Record<Priority, string> = {
   medium: 'chip-warning',
   low: 'chip-success',
 };
+const PRIORITY_BORDER: Record<Priority, string> = {
+  high: 'border-l-[3px] border-l-red-400/70',
+  medium: 'border-l-[3px] border-l-amber-400/70',
+  low: 'border-l-[3px] border-l-emerald-400/70',
+};
 const CATEGORY_CHIP: Record<Category, string> = {
   pekerjaan: 'chip-accent',
   pribadi: 'chip-success',
   finansial: 'chip-warning',
   belajar: 'chip-purple',
 };
-const CATEGORY_BORDER: Record<Category, string> = {
-  pekerjaan: 'category-border-pekerjaan',
-  pribadi: 'category-border-pribadi',
-  finansial: 'category-border-finansial',
-  belajar: 'category-border-belajar',
-};
+const RECURRING_OPTIONS = [
+  { value: '', label: 'Tidak' },
+  { value: 'daily', label: '📅 Harian' },
+  { value: 'weekly', label: '📆 Mingguan' },
+  { value: 'monthly', label: '🗓️ Bulanan' },
+];
 type FilterTab = 'all' | 'active' | 'done';
+
+function isOverdue(dueDate?: string): boolean {
+  if (!dueDate) return false;
+  return dueDate < new Date().toISOString().slice(0, 10);
+}
+
+function formatDueDate(dueDate: string): string {
+  const today = new Date().toISOString().slice(0, 10);
+  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  if (dueDate === today) return 'Hari ini';
+  if (dueDate === tomorrow) return 'Besok';
+  if (dueDate < today) {
+    const diff = Math.floor((new Date(today).getTime() - new Date(dueDate).getTime()) / 86400000);
+    return `${diff} hari lalu`;
+  }
+  const diff = Math.floor((new Date(dueDate).getTime() - new Date(today).getTime()) / 86400000);
+  if (diff <= 7) return `${diff} hari lagi`;
+  return new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short' }).format(new Date(dueDate));
+}
+
+function SwipeableCard({ children, onDelete, disabled }: { children: React.ReactNode; onDelete: () => void; disabled?: boolean }) {
+  const [isDragging, setIsDragging] = useState(false);
+
+  const handleDragStart = () => setIsDragging(true);
+  const handleDragEnd = (_: unknown, info: PanInfo) => {
+    setIsDragging(false);
+    if (info.offset.x < -100 && !disabled) {
+      haptic('medium');
+      onDelete();
+    }
+  };
+
+  if (disabled) return <>{children}</>;
+
+  return (
+    <div className="relative">
+      {isDragging && (
+        <div className="absolute inset-0 rounded-2xl bg-gradient-to-l from-red-500 via-red-400 to-transparent flex items-center justify-end pr-5 pointer-events-none">
+          <Trash2 className="h-4 w-4 text-white" />
+        </div>
+      )}
+      <motion.div
+        drag="x"
+        dragConstraints={{ left: -100, right: 0 }}
+        dragElastic={{ left: 0.2, right: 0 }}
+        onDragStart={handleDragStart}
+        onDragEnd={handleDragEnd}
+        style={{ touchAction: 'pan-y' }}
+      >
+        {children}
+      </motion.div>
+    </div>
+  );
+}
 
 export function TodosPage() {
   const [filter, setFilter] = useState<FilterTab>('all');
   const [formOpen, setFormOpen] = useState(false);
   const [editTodo, setEditTodo] = useState<Todo | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [detailTodo, setDetailTodo] = useState<Todo | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [batchMode, setBatchMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
 
-  const { todos, addTodo, updateTodo, toggleTodo, deleteTodo, getTodoProgress } = useStore();
+  const { todos, addTodo, updateTodo, toggleTodo, deleteTodo, batchDeleteTodos, batchCompleteTodos, undoDelete, getTodoProgress, addSubtask, toggleSubtask, deleteSubtask } = useStore();
   const { toast } = useToast();
   const { total, completed, percent } = getTodoProgress();
+  useConfetti(percent === 100 && total > 0);
 
   const priorityOrder: Record<Priority, number> = { high: 0, medium: 1, low: 2 };
 
@@ -70,6 +135,10 @@ export function TodosPage() {
       .filter((t) => !q || t.title.toLowerCase().includes(q) || t.description.toLowerCase().includes(q))
       .sort((a, b) => {
         if (a.completed !== b.completed) return a.completed ? 1 : -1;
+        // Overdue first
+        const aOverdue = isOverdue(a.dueDate) ? 0 : 1;
+        const bOverdue = isOverdue(b.dueDate) ? 0 : 1;
+        if (aOverdue !== bOverdue) return aOverdue - bOverdue;
         return priorityOrder[a.priority] - priorityOrder[b.priority];
       });
   }, [todos, filter, searchQuery]);
@@ -78,15 +147,19 @@ export function TodosPage() {
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<Category>('pekerjaan');
   const [priority, setPriority] = useState<Priority>('medium');
+  const [dueDate, setDueDate] = useState('');
+  const [recurring, setRecurring] = useState<RecurringType>(null);
 
-  const openAdd = () => {
+  const openAdd = useCallback(() => {
     setEditTodo(null);
     setTitle('');
     setDescription('');
     setCategory('pekerjaan');
     setPriority('medium');
+    setDueDate('');
+    setRecurring(null);
     setFormOpen(true);
-  };
+  }, []);
 
   const openEdit = (todo: Todo) => {
     setEditTodo(todo);
@@ -94,17 +167,34 @@ export function TodosPage() {
     setDescription(todo.description);
     setCategory(todo.category);
     setPriority(todo.priority);
+    setDueDate(todo.dueDate || '');
+    setRecurring(todo.recurring || null);
     setFormOpen(true);
   };
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const handleNew = () => openAdd();
+    const handleEsc = () => {
+      if (formOpen) setFormOpen(false);
+      else if (batchMode) { setBatchMode(false); setSelected(new Set()); }
+    };
+    document.addEventListener('app:new-item', handleNew);
+    document.addEventListener('app:escape', handleEsc);
+    return () => {
+      document.removeEventListener('app:new-item', handleNew);
+      document.removeEventListener('app:escape', handleEsc);
+    };
+  }, [openAdd, formOpen, batchMode]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
     if (editTodo) {
-      updateTodo(editTodo.id, { title: title.trim(), description: description.trim(), category, priority });
+      updateTodo(editTodo.id, { title: title.trim(), description: description.trim(), category, priority, dueDate: dueDate || undefined, recurring: recurring || undefined });
       toast('Tugas diperbarui');
     } else {
-      addTodo({ title: title.trim(), description: description.trim(), category, priority });
+      addTodo({ title: title.trim(), description: description.trim(), category, priority, dueDate: dueDate || undefined, recurring: recurring || undefined });
       toast('Tugas ditambahkan');
     }
     setFormOpen(false);
@@ -118,9 +208,45 @@ export function TodosPage() {
   const handleDelete = () => {
     if (deleteId) {
       deleteTodo(deleteId);
-      toast('Tugas dihapus', 'error');
+      toast('Tugas dihapus', 'error', () => { undoDelete(); toast('Berhasil di-undo!'); });
       setDeleteId(null);
     }
+  };
+
+  const handleSwipeDelete = (id: string) => {
+    deleteTodo(id);
+    toast('Tugas dihapus', 'error', () => { undoDelete(); toast('Berhasil di-undo!'); });
+  };
+
+  const toggleSelect = (id: string) => {
+    setSelected(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleBatchDelete = () => {
+    const ids = Array.from(selected);
+    batchDeleteTodos(ids);
+    toast(`${ids.length} tugas dihapus`, 'error', () => { undoDelete(); toast('Berhasil di-undo!'); });
+    setBatchMode(false);
+    setSelected(new Set());
+  };
+
+  const handleBatchComplete = () => {
+    const ids = Array.from(selected);
+    batchCompleteTodos(ids);
+    toast(`${ids.length} tugas diselesaikan`);
+    setBatchMode(false);
+    setSelected(new Set());
+  };
+
+  const handleLongPress = (id: string) => {
+    haptic('heavy');
+    setBatchMode(true);
+    setSelected(new Set([id]));
   };
 
   const FILTERS: { id: FilterTab; label: string; count: number }[] = [
@@ -131,7 +257,7 @@ export function TodosPage() {
 
   return (
     <div className="px-4 pt-4 pb-4 space-y-4">
-      {/* Progress Card — Gradient */}
+      {/* Progress Card */}
       <div className="hero-gradient hero-card rounded-2xl p-4 shadow-elevated">
         <div className="flex items-center justify-between relative z-10 mb-3">
           <div>
@@ -154,50 +280,75 @@ export function TodosPage() {
         )}
       </div>
 
+      {/* Batch Mode Bar */}
+      <AnimatePresence>
+        {batchMode && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            className="flex items-center gap-2 p-2.5 rounded-xl bg-surface border border-border/30 shadow-card"
+          >
+            <span className="text-[11px] font-bold text-foreground/70 flex-1">{selected.size} dipilih</span>
+            <button onClick={handleBatchComplete} className="px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold active:scale-95 flex items-center gap-1">
+              <CheckCheck className="h-3 w-3" /> Done
+            </button>
+            <button onClick={handleBatchDelete} className="px-3 py-1.5 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 text-[10px] font-bold active:scale-95 flex items-center gap-1">
+              <Trash2 className="h-3 w-3" /> Hapus
+            </button>
+            <button onClick={() => { setBatchMode(false); setSelected(new Set()); }} className="px-2 py-1.5 rounded-lg text-muted-foreground/50 text-[10px] font-bold active:scale-95">
+              Batal
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Search */}
-      {searchOpen && (
-        <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground/30" />
-            <input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari tugas..."
-              className="w-full h-9 pl-9 pr-8 rounded-xl bg-surface-secondary border border-border/40 text-[12px] font-medium placeholder:text-muted-foreground/30 focus:outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/10"
-              autoFocus
-            />
-            {searchQuery && (
-              <button onClick={() => setSearchQuery('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 active:scale-90">
-                <X className="h-3.5 w-3.5 text-muted-foreground/40" />
-              </button>
-            )}
-          </div>
-        </motion.div>
-      )}
+      <AnimatePresence>
+        {searchOpen && (
+          <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground/30" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari tugas..."
+                className="w-full h-9 pl-9 pr-8 rounded-xl bg-surface-secondary border border-border/40 text-[12px] font-medium placeholder:text-muted-foreground/30 focus:outline-none focus:border-primary/50 focus:ring-[3px] focus:ring-primary/8"
+                autoFocus
+              />
+              {searchQuery && (
+                <button onClick={() => setSearchQuery('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 active:scale-90">
+                  <X className="h-3.5 w-3.5 text-muted-foreground/40" />
+                </button>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Filter Tabs */}
-      <div className="flex gap-2 items-center">
+      <div className="flex gap-1.5 items-center overflow-x-auto no-scrollbar">
         {FILTERS.map((f) => (
           <button
             key={f.id}
             onClick={() => setFilter(f.id)}
             className={cn(
-              'px-3.5 py-2 rounded-xl text-[10px] font-bold transition-all press-scale flex items-center gap-1.5',
+              'px-3 py-1.5 rounded-lg text-[10px] font-bold whitespace-nowrap transition-all press-scale flex items-center gap-1.5',
               filter === f.id
-                ? 'bg-surface shadow-card border border-border/30 text-foreground'
-                : 'text-muted-foreground/40'
+                ? 'bg-primary/10 text-primary border border-primary/20'
+                : 'bg-surface-secondary text-muted-foreground/40 border border-transparent'
             )}
           >
             {f.label}
             <span className={cn(
               'min-w-[16px] h-4 px-1 rounded-full text-[8px] font-bold flex items-center justify-center',
-              filter === f.id ? 'bg-primary/10 text-primary' : 'bg-surface-secondary text-muted-foreground/30'
+              filter === f.id ? 'bg-primary/15 text-primary' : 'bg-surface-tertiary text-muted-foreground/30'
             )}>
               {f.count}
             </span>
           </button>
         ))}
-        <div className="ml-auto">
+        <div className="ml-auto shrink-0">
           {todos.length > 0 && (
             <button onClick={() => setSearchOpen(!searchOpen)} className={cn('h-7 w-7 rounded-full flex items-center justify-center active:scale-90', searchOpen ? 'bg-primary/10' : 'hover:bg-surface-secondary')}>
               <Search className={cn('h-3.5 w-3.5', searchOpen ? 'text-primary' : 'text-muted-foreground/40')} />
@@ -217,10 +368,12 @@ export function TodosPage() {
                 </div>
               </div>
               <p className="text-caption text-muted-foreground/40 mt-4 font-bold">
-                {filter === 'done' ? 'Belum ada tugas selesai' : filter === 'active' ? 'Semua tugas sudah done! 🎉' : 'Belum ada tugas'}
+                {searchQuery ? `Tidak ditemukan "${searchQuery}"` : filter === 'done' ? 'Belum ada tugas selesai' : filter === 'active' ? 'Semua tugas sudah done! 🎉' : 'Belum ada tugas'}
               </p>
-              <p className="text-micro text-muted-foreground/25 mt-1">Atur apa yang mau kamu kerjakan</p>
-              {filter !== 'done' && (
+              <p className="text-micro text-muted-foreground/25 mt-1">
+                {searchQuery ? 'Coba kata kunci lain' : 'Atur apa yang mau kamu kerjakan'}
+              </p>
+              {filter !== 'done' && !searchQuery && (
                 <button onClick={openAdd} className="mt-4 px-4 py-2 rounded-full btn-gradient text-white text-[11px] font-bold shadow-md press-scale">
                   + Tambah Tugas
                 </button>
@@ -228,42 +381,82 @@ export function TodosPage() {
             </motion.div>
           ) : (
             filtered.map((todo, i) => (
-              <motion.div key={todo.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: -60 }} transition={{ delay: i * 0.02 }} layout>
-                <Card className={cn('!p-0 overflow-hidden', !todo.completed && CATEGORY_BORDER[todo.category], todo.completed && 'opacity-50')}>
-                  <div className="p-3 flex items-start gap-3">
-                    {/* Toggle Checkbox */}
-                    <button
-                      onClick={() => handleToggle(todo.id)}
-                      className={cn(
-                        'mt-0.5 shrink-0 h-6 w-6 rounded-full border-2 flex items-center justify-center transition-all active:scale-90',
-                        todo.completed
-                          ? 'border-success bg-success shadow-sm shadow-emerald-500/20'
-                          : 'border-border hover:border-primary/40'
+              <motion.div key={todo.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: -80, height: 0 }} transition={{ delay: i * 0.02 }} layout>
+                <SwipeableCard onDelete={() => handleSwipeDelete(todo.id)} disabled={batchMode}>
+                  <Card
+                    className={cn(
+                      '!p-0 overflow-hidden cursor-pointer hover:shadow-elevated transition-shadow !rounded-2xl',
+                      !todo.completed && PRIORITY_BORDER[todo.priority],
+                      todo.completed && 'opacity-60',
+                      batchMode && selected.has(todo.id) && 'ring-2 ring-primary/40'
+                    )}
+                    onClick={() => batchMode ? toggleSelect(todo.id) : setDetailTodo(todo)}
+                  >
+                    <div className="p-3 flex items-start gap-3">
+                      {batchMode ? (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); toggleSelect(todo.id); }}
+                          className={cn(
+                            'mt-0.5 shrink-0 h-5 w-5 rounded-md border-2 flex items-center justify-center transition-all',
+                            selected.has(todo.id) ? 'border-primary bg-primary' : 'border-border'
+                          )}
+                        >
+                          {selected.has(todo.id) && <Check className="h-3 w-3 text-white" />}
+                        </button>
+                      ) : (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); handleToggle(todo.id); }}
+                          onContextMenu={(e) => { e.preventDefault(); handleLongPress(todo.id); }}
+                          className={cn(
+                            'mt-0.5 shrink-0 h-5 w-5 rounded-full border-2 flex items-center justify-center transition-all active:scale-90',
+                            todo.completed
+                              ? 'border-success bg-success shadow-sm shadow-emerald-500/20'
+                              : 'border-border hover:border-primary/40'
+                          )}
+                        >
+                          {todo.completed && <Check className="h-2.5 w-2.5 text-white checkmark-pop" />}
+                        </button>
                       )}
-                    >
-                      {todo.completed && <Check className="h-3 w-3 text-white checkmark-pop" />}
-                    </button>
 
-                    <div className="flex-1 min-w-0">
-                      <p className={cn('text-title truncate', todo.completed && 'line-through text-muted-foreground/40')}>{todo.title}</p>
-                      {todo.description && <p className="text-caption text-muted-foreground/40 mt-0.5 line-clamp-1">{todo.description}</p>}
-                      <div className="flex items-center gap-1.5 mt-2 flex-wrap">
-                        <span className={cn('chip', PRIORITY_CHIP[todo.priority])}>{todo.priority}</span>
-                        <span className={cn('chip', CATEGORY_CHIP[todo.category])}>{CATEGORY_OPTIONS.find(o => o.value === todo.category)?.label}</span>
-                        <span className="text-micro text-muted-foreground/25">{formatRelativeDate(todo.createdAt)}</span>
+                      <div className="flex-1 min-w-0">
+                        <p className={cn(
+                          'text-[12px] font-semibold truncate leading-tight',
+                          todo.completed && 'line-through text-muted-foreground/40'
+                        )}>
+                          {todo.title}
+                        </p>
+                        {todo.description && !todo.completed && (
+                          <p className="text-[11px] text-muted-foreground/40 mt-0.5 line-clamp-1">{todo.description}</p>
+                        )}
+                        <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                          <span className={cn('chip', PRIORITY_CHIP[todo.priority])}>{todo.priority}</span>
+                          <span className={cn('chip', CATEGORY_CHIP[todo.category])}>{CATEGORY_OPTIONS.find(o => o.value === todo.category)?.label}</span>
+                          {todo.dueDate && !todo.completed && (
+                            <span className={cn(
+                              'chip flex items-center gap-0.5',
+                              isOverdue(todo.dueDate) ? 'bg-red-500/10 text-red-600 dark:text-red-400' : 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
+                            )}>
+                              {isOverdue(todo.dueDate) ? <AlertTriangle className="h-2.5 w-2.5" /> : <CalendarClock className="h-2.5 w-2.5" />}
+                              {formatDueDate(todo.dueDate)}
+                            </span>
+                          )}
+                          {!todo.dueDate && <span className="text-micro text-muted-foreground/25">{formatRelativeDate(todo.createdAt)}</span>}
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="flex gap-1 shrink-0">
-                      <button onClick={() => openEdit(todo)} className="h-7 w-7 rounded-full flex items-center justify-center hover:bg-surface-secondary active:scale-90">
-                        <Pencil className="h-3.5 w-3.5 text-muted-foreground/30" />
-                      </button>
-                      <button onClick={() => setDeleteId(todo.id)} className="h-7 w-7 rounded-full flex items-center justify-center hover:bg-destructive-soft active:scale-90">
-                        <Trash2 className="h-3.5 w-3.5 text-destructive/50" />
-                      </button>
+                      {!batchMode && (
+                        <div className="flex gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <button onClick={() => openEdit(todo)} className="h-7 w-7 rounded-full flex items-center justify-center hover:bg-surface-secondary active:scale-90">
+                            <Pencil className="h-3.5 w-3.5 text-muted-foreground/30" />
+                          </button>
+                          <button onClick={() => setDeleteId(todo.id)} className="h-7 w-7 rounded-full flex items-center justify-center hover:bg-destructive-soft active:scale-90">
+                            <Trash2 className="h-3.5 w-3.5 text-destructive/50" />
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                </Card>
+                  </Card>
+                </SwipeableCard>
               </motion.div>
             ))
           )}
@@ -271,12 +464,17 @@ export function TodosPage() {
       </div>
 
       {/* FAB */}
-      <button
-        onClick={openAdd}
-        className="fixed bottom-[86px] right-5 h-[52px] w-[52px] rounded-full btn-gradient text-white shadow-elevated flex items-center justify-center active:scale-90 z-30"
-      >
-        <Plus className="h-5 w-5" />
-      </button>
+      {!batchMode && (
+        <button
+          onClick={openAdd}
+          className="fixed bottom-[86px] right-5 h-[52px] w-[52px] rounded-full btn-gradient text-white shadow-elevated flex items-center justify-center active:scale-90 z-30"
+        >
+          <Plus className="h-5 w-5" />
+        </button>
+      )}
+
+      {/* Detail Sheet */}
+      <DetailSheet open={!!detailTodo} onClose={() => setDetailTodo(null)} item={detailTodo} type="todo" />
 
       {/* Form Modal */}
       <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editTodo ? 'Edit Tugas' : 'Tambah Tugas'}>
@@ -287,6 +485,8 @@ export function TodosPage() {
             <Select label="Kategori" options={CATEGORY_OPTIONS} value={category} onChange={(e) => setCategory(e.target.value as Category)} />
             <Select label="Prioritas" options={PRIORITY_OPTIONS} value={priority} onChange={(e) => setPriority(e.target.value as Priority)} />
           </div>
+          <Input label="Deadline (opsional)" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+          <Select label="Recurring" options={RECURRING_OPTIONS} value={recurring || ''} onChange={(e) => setRecurring((e.target.value || null) as RecurringType)} />
           <Button type="submit" size="lg" className="w-full mt-2">{editTodo ? 'Simpan Perubahan' : 'Tambah Tugas'}</Button>
         </form>
       </Modal>
