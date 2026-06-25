@@ -2,7 +2,10 @@
 
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence, PanInfo } from 'framer-motion';
-import { Plus, Pencil, Trash2, Check, ListTodo, Sparkles, Search, X, CheckCheck, AlertTriangle, CalendarClock } from 'lucide-react';
+import { Plus, Pencil, Trash2, Check, ListTodo, Sparkles, Search, X, CheckCheck, AlertTriangle, CalendarClock, GripVertical } from 'lucide-react';
+import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { useStore } from '@/store';
 import { useToast } from '@/components/ui/Toast';
 import { Card } from '@/components/ui/Card';
@@ -117,10 +120,12 @@ export function TodosPage() {
   const [batchMode, setBatchMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
-  const { todos, addTodo, updateTodo, toggleTodo, deleteTodo, batchDeleteTodos, batchCompleteTodos, undoDelete, getTodoProgress, addSubtask, toggleSubtask, deleteSubtask } = useStore();
+  const { todos, addTodo, updateTodo, toggleTodo, deleteTodo, batchDeleteTodos, batchCompleteTodos, undoDelete, getTodoProgress, addSubtask, toggleSubtask, deleteSubtask, reorderTodos } = useStore();
   const { toast } = useToast();
   const { total, completed, percent } = getTodoProgress();
   useConfetti(percent === 100 && total > 0);
+
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
 
   const priorityOrder: Record<Priority, number> = { high: 0, medium: 1, low: 2 };
 
@@ -249,6 +254,19 @@ export function TodosPage() {
     setSelected(new Set([id]));
   };
 
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (over && active.id !== over.id) {
+      const ids = filtered.map(t => t.id);
+      const oldIndex = ids.indexOf(active.id as string);
+      const newIndex = ids.indexOf(over.id as string);
+      const newIds = [...ids];
+      newIds.splice(oldIndex, 1);
+      newIds.splice(newIndex, 0, active.id as string);
+      reorderTodos(newIds);
+    }
+  };
+
   const FILTERS: { id: FilterTab; label: string; count: number }[] = [
     { id: 'all', label: 'Semua', count: total },
     { id: 'active', label: 'Aktif', count: total - completed },
@@ -358,9 +376,11 @@ export function TodosPage() {
       </div>
 
       {/* Todo List */}
-      <div className="space-y-2.5">
-        <AnimatePresence mode="popLayout">
-          {filtered.length === 0 ? (
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+        <SortableContext items={filtered.map(t => t.id)} strategy={verticalListSortingStrategy}>
+          <div className="space-y-2.5">
+            <AnimatePresence mode="popLayout">
+              {filtered.length === 0 ? (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center py-12">
               <div className="float-subtle inline-block">
                 <div className="h-16 w-16 rounded-2xl bg-surface-secondary flex items-center justify-center mx-auto border border-border/30">
@@ -460,8 +480,10 @@ export function TodosPage() {
               </motion.div>
             ))
           )}
-        </AnimatePresence>
-      </div>
+            </AnimatePresence>
+          </div>
+        </SortableContext>
+      </DndContext>
 
       {/* FAB */}
       {!batchMode && (
