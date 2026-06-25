@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence, PanInfo } from 'framer-motion';
-import { Plus, Pencil, Trash2, Calendar, Briefcase, User, DollarSign, BookOpen, FolderOpen, Search, X, CheckCheck } from 'lucide-react';
+import { Plus, Pencil, Trash2, Calendar, Briefcase, User, DollarSign, BookOpen, FolderOpen, Search, X, CheckCheck, ChevronLeft, ChevronRight, ChevronsDown } from 'lucide-react';
 import { useStore } from '@/store';
 import { useToast } from '@/components/ui/Toast';
 import { Card } from '@/components/ui/Card';
@@ -80,6 +80,7 @@ function SwipeableCard({ children, onDelete, disabled }: { children: React.React
 }
 
 export function QuarterlyPage() {
+  const [activeYear, setActiveYear] = useState(new Date().getFullYear());
   const [activeQ, setActiveQ] = useState<Quarter>(() => {
     const m = new Date().getMonth();
     if (m < 3) return 'Q1';
@@ -96,12 +97,18 @@ export function QuarterlyPage() {
   const [categoryFilter, setCategoryFilter] = useState<Category | 'all'>('all');
   const [batchMode, setBatchMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [showAll, setShowAll] = useState(false);
 
   const { getWorkLogsByQuarter, addWorkLog, updateWorkLog, deleteWorkLog, batchDeleteWorkLogs, undoDelete, getQuarterCount } = useStore();
   const { toast } = useToast();
 
-  const logs = getWorkLogsByQuarter(activeQ);
-  const totalAll = QUARTERS.reduce((sum, q) => sum + getQuarterCount(q), 0);
+  const logs = useMemo(() => {
+    return getWorkLogsByQuarter(activeQ).filter(l => {
+      const year = new Date(l.completedAt).getFullYear();
+      return year === activeYear;
+    });
+  }, [getWorkLogsByQuarter, activeQ, activeYear]);
+  const totalAll = QUARTERS.reduce((sum, q) => sum + getWorkLogsByQuarter(q).filter(l => new Date(l.completedAt).getFullYear() === activeYear).length, 0);
 
   const filteredLogs = useMemo(() => {
     let result = logs;
@@ -114,6 +121,10 @@ export function QuarterlyPage() {
     }
     return result;
   }, [logs, searchQuery, categoryFilter]);
+
+  const VISIBLE_COUNT = 5;
+  const visibleLogs = showAll ? filteredLogs : filteredLogs.slice(0, VISIBLE_COUNT);
+  const hasMore = filteredLogs.length > VISIBLE_COUNT;
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -204,26 +215,35 @@ export function QuarterlyPage() {
 
   return (
     <div className="px-4 pt-4 pb-4 space-y-4">
-      {/* Quarter Tabs */}
-      <div className="flex gap-1.5 p-1.5 bg-surface rounded-2xl border border-border/30 shadow-subtle">
+      {/* Year + Quarter Tabs */}
+      <div className="flex items-center gap-2">
+        <button onClick={() => setActiveYear(y => y - 1)} className="h-8 w-8 rounded-lg bg-surface-secondary border border-border/30 flex items-center justify-center active:scale-90">
+          <ChevronLeft className="h-3.5 w-3.5 text-muted-foreground/50" />
+        </button>
+        <span className="text-[13px] font-bold text-foreground min-w-[44px] text-center">{activeYear}</span>
+        <button onClick={() => setActiveYear(y => y + 1)} className="h-8 w-8 rounded-lg bg-surface-secondary border border-border/30 flex items-center justify-center active:scale-90">
+          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50" />
+        </button>
+        <div className="flex-1 flex gap-1 p-1 bg-surface rounded-xl border border-border/30 shadow-subtle ml-2">
         {QUARTERS.map((q) => (
           <button
             key={q}
             onClick={() => setActiveQ(q)}
             className={cn(
-              'flex-1 relative py-2.5 rounded-xl text-[11px] font-bold transition-all press-scale',
+              'flex-1 relative py-2 rounded-lg text-[10px] font-bold transition-all press-scale',
               activeQ === q ? 'text-white' : 'text-muted-foreground/50'
             )}
           >
             {activeQ === q && (
-              <motion.div layoutId="q-tab" className="absolute inset-0 btn-gradient rounded-xl shadow-md shadow-sky-900/20" transition={{ type: 'spring', stiffness: 400, damping: 28 }} />
+              <motion.div layoutId="q-tab" className="absolute inset-0 btn-gradient rounded-lg shadow-md shadow-sky-900/20" transition={{ type: 'spring', stiffness: 400, damping: 28 }} />
             )}
-            <span className="relative z-10 flex flex-col items-center gap-0.5">
-              <span className="text-[12px]">{Q_EMOJI[q]}</span>
+            <span className="relative z-10 flex items-center justify-center gap-1">
+              <span>{Q_EMOJI[q]}</span>
               <span>{q}</span>
             </span>
           </button>
         ))}
+        </div>
       </div>
 
       {/* Summary Card */}
@@ -240,7 +260,7 @@ export function QuarterlyPage() {
         </div>
         <div className="relative z-10 mt-3">
           <ProgressBar value={totalAll > 0 ? (logs.length / totalAll) * 100 : 0} variant="success" size="xs" className="!bg-white/12 [&>div]:!bg-white/80" />
-          <p className="text-[9px] text-white/30 mt-1.5">{logs.length} dari total {totalAll} pekerjaan tahun ini</p>
+          <p className="text-[9px] text-white/30 mt-1.5">{logs.length} dari total {totalAll} pekerjaan di {activeYear}</p>
         </div>
         {logs.length > 0 && (
           <div className="relative z-10 flex gap-2 mt-3 flex-wrap">
@@ -364,7 +384,7 @@ export function QuarterlyPage() {
               )}
             </motion.div>
           ) : (
-            filteredLogs.map((log, i) => (
+            visibleLogs.map((log, i) => (
               <motion.div key={log.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: -80, height: 0 }} transition={{ delay: i * 0.03 }}>
                 <SwipeableCard onDelete={() => handleSwipeDelete(log.id)} disabled={batchMode}>
                   <Card
@@ -416,13 +436,25 @@ export function QuarterlyPage() {
             ))
           )}
         </AnimatePresence>
+
+        {/* Show More */}
+        {hasMore && !showAll && (
+          <button onClick={() => setShowAll(true)} className="w-full py-2.5 rounded-xl bg-surface-secondary border border-border/30 text-[11px] font-bold text-muted-foreground/50 flex items-center justify-center gap-1.5 press-scale hover:bg-surface-tertiary">
+            <ChevronsDown className="h-3.5 w-3.5" /> Lihat semua ({filteredLogs.length - VISIBLE_COUNT} lagi)
+          </button>
+        )}
+        {showAll && hasMore && (
+          <button onClick={() => setShowAll(false)} className="w-full py-2 rounded-xl text-[10px] font-medium text-muted-foreground/40 press-scale">
+            Tutup
+          </button>
+        )}
       </div>
 
       {/* FAB */}
       {!batchMode && (
         <button
           onClick={openAdd}
-          className="fixed bottom-[86px] right-5 h-[52px] w-[52px] rounded-full btn-gradient text-white shadow-elevated flex items-center justify-center active:scale-90 z-30"
+          className="fixed bottom-[100px] right-5 h-[52px] w-[52px] rounded-full btn-gradient text-white shadow-elevated flex items-center justify-center active:scale-90 z-30"
         >
           <Plus className="h-5 w-5" />
         </button>
@@ -436,10 +468,8 @@ export function QuarterlyPage() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <Input label="Judul Pekerjaan" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Apa yang sudah diselesaikan?" required />
           <Textarea label="Deskripsi (opsional)" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Detail singkat..." />
-          <div className="grid grid-cols-2 gap-3">
-            <Select label="Kategori" options={CATEGORY_OPTIONS} value={category} onChange={(e) => setCategory(e.target.value as Category)} />
-            <Input label="Tanggal Selesai" type="date" value={completedAt} onChange={(e) => setCompletedAt(e.target.value)} />
-          </div>
+          <Select label="Kategori" options={CATEGORY_OPTIONS} value={category} onChange={(e) => setCategory(e.target.value as Category)} />
+          <Input label="Tanggal Selesai" type="date" value={completedAt} onChange={(e) => setCompletedAt(e.target.value)} />
           <Button type="submit" size="lg" className="w-full mt-2">{editLog ? 'Simpan Perubahan' : 'Tambah Catatan'}</Button>
         </form>
       </Modal>

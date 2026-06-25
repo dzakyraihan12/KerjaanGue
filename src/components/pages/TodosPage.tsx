@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence, PanInfo } from 'framer-motion';
-import { Plus, Pencil, Trash2, Check, ListTodo, Sparkles, Search, X, CheckCheck, AlertTriangle, CalendarClock, GripVertical } from 'lucide-react';
+import { Plus, Pencil, Trash2, Check, ListTodo, Sparkles, Search, X, CheckCheck, AlertTriangle, CalendarClock, GripVertical, ChevronsDown } from 'lucide-react';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -119,6 +119,7 @@ export function TodosPage() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [batchMode, setBatchMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [showAll, setShowAll] = useState(false);
 
   const { todos, addTodo, updateTodo, toggleTodo, deleteTodo, batchDeleteTodos, batchCompleteTodos, undoDelete, getTodoProgress, addSubtask, toggleSubtask, deleteSubtask, reorderTodos } = useStore();
   const { toast } = useToast();
@@ -267,6 +268,10 @@ export function TodosPage() {
     }
   };
 
+  const VISIBLE_COUNT = 6;
+  const visibleItems = showAll ? filtered : filtered.slice(0, VISIBLE_COUNT);
+  const hasMore = filtered.length > VISIBLE_COUNT;
+
   const FILTERS: { id: FilterTab; label: string; count: number }[] = [
     { id: 'all', label: 'Semua', count: total },
     { id: 'active', label: 'Aktif', count: total - completed },
@@ -400,7 +405,7 @@ export function TodosPage() {
               )}
             </motion.div>
           ) : (
-            filtered.map((todo, i) => (
+            visibleItems.map((todo, i) => (
               <motion.div key={todo.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: -80, height: 0 }} transition={{ delay: i * 0.02 }} layout>
                 <SwipeableCard onDelete={() => handleSwipeDelete(todo.id)} disabled={batchMode}>
                   <Card
@@ -481,6 +486,18 @@ export function TodosPage() {
             ))
           )}
             </AnimatePresence>
+
+            {/* Show More */}
+            {hasMore && !showAll && (
+              <button onClick={() => setShowAll(true)} className="w-full py-2.5 rounded-xl bg-surface-secondary border border-border/30 text-[11px] font-bold text-muted-foreground/50 flex items-center justify-center gap-1.5 press-scale hover:bg-surface-tertiary">
+                <ChevronsDown className="h-3.5 w-3.5" /> Lihat semua ({filtered.length - VISIBLE_COUNT} lagi)
+              </button>
+            )}
+            {showAll && hasMore && (
+              <button onClick={() => setShowAll(false)} className="w-full py-2 rounded-xl text-[10px] font-medium text-muted-foreground/40 press-scale">
+                Tutup
+              </button>
+            )}
           </div>
         </SortableContext>
       </DndContext>
@@ -489,7 +506,7 @@ export function TodosPage() {
       {!batchMode && (
         <button
           onClick={openAdd}
-          className="fixed bottom-[86px] right-5 h-[52px] w-[52px] rounded-full btn-gradient text-white shadow-elevated flex items-center justify-center active:scale-90 z-30"
+          className="fixed bottom-[100px] right-5 h-[52px] w-[52px] rounded-full btn-gradient text-white shadow-elevated flex items-center justify-center active:scale-90 z-30"
         >
           <Plus className="h-5 w-5" />
         </button>
@@ -503,10 +520,8 @@ export function TodosPage() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <Input label="Judul Tugas" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Apa yang mau dikerjakan?" required />
           <Textarea label="Deskripsi (opsional)" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Detail singkat..." />
-          <div className="grid grid-cols-2 gap-3">
-            <Select label="Kategori" options={CATEGORY_OPTIONS} value={category} onChange={(e) => setCategory(e.target.value as Category)} />
-            <Select label="Prioritas" options={PRIORITY_OPTIONS} value={priority} onChange={(e) => setPriority(e.target.value as Priority)} />
-          </div>
+          <Select label="Kategori" options={CATEGORY_OPTIONS} value={category} onChange={(e) => setCategory(e.target.value as Category)} />
+          <Select label="Prioritas" options={PRIORITY_OPTIONS} value={priority} onChange={(e) => setPriority(e.target.value as Priority)} />
           <Input label="Deadline (opsional)" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
           <Select label="Recurring" options={RECURRING_OPTIONS} value={recurring || ''} onChange={(e) => setRecurring((e.target.value || null) as RecurringType)} />
           <Button type="submit" size="lg" className="w-full mt-2">{editTodo ? 'Simpan Perubahan' : 'Tambah Tugas'}</Button>

@@ -102,29 +102,34 @@ export function AppShell() {
   };
 
   const handleExportPDF = () => {
-    // Simple PDF export using print
-    const content = generatePDFContent();
+    const year = prompt('Export laporan tahun berapa?', String(new Date().getFullYear()));
+    if (!year) return;
+    const selectedYear = parseInt(year);
+    if (isNaN(selectedYear)) { toast('Tahun tidak valid', 'error'); return; }
+    const content = generatePDFContent(selectedYear);
     const w = window.open('', '_blank');
     if (w) {
       w.document.write(content);
       w.document.close();
       w.print();
     }
-    toast('Laporan PDF dibuka');
+    toast(`Laporan ${selectedYear} dibuka`);
   };
 
-  const generatePDFContent = () => {
+  const generatePDFContent = (year: number) => {
     const q = (['Q1', 'Q2', 'Q3', 'Q4'] as const);
-    let html = `<html><head><title>Laporan KerjaanGue</title><style>body{font-family:system-ui;padding:40px;max-width:800px;margin:0 auto}h1{color:#0d3553}h2{color:#135581;margin-top:24px}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #ddd;padding:8px;text-align:left;font-size:13px}th{background:#f5f5f5}tr:nth-child(even){background:#fafafa}.chip{display:inline-block;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:600}</style></head><body>`;
-    html += `<h1>📋 Laporan KerjaanGue</h1><p>Diekspor: ${new Date().toLocaleDateString('id-ID', { dateStyle: 'full' })}</p>`;
+    let html = `<html><head><title>Laporan KerjaanGue ${year}</title><style>body{font-family:system-ui;padding:40px;max-width:800px;margin:0 auto}h1{color:#0d3553}h2{color:#135581;margin-top:24px}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #ddd;padding:8px;text-align:left;font-size:13px}th{background:#f5f5f5}tr:nth-child(even){background:#fafafa}</style></head><body>`;
+    html += `<h1>📋 Laporan KerjaanGue — ${year}</h1><p>Diekspor: ${new Date().toLocaleDateString('id-ID', { dateStyle: 'full' })}</p>`;
     q.forEach(quarter => {
-      const logs = workLogs.filter(w => w.quarter === quarter);
+      const logs = workLogs.filter(w => w.quarter === quarter && new Date(w.completedAt).getFullYear() === year);
       if (logs.length > 0) {
-        html += `<h2>${quarter} (${logs.length} pekerjaan)</h2><table><tr><th>Judul</th><th>Kategori</th><th>Tanggal</th></tr>`;
-        logs.forEach(l => { html += `<tr><td>${l.title}</td><td>${l.category}</td><td>${l.completedAt}</td></tr>`; });
+        html += `<h2>${quarter} (${logs.length} pekerjaan)</h2><table><tr><th>Judul</th><th>Kategori</th><th>Tanggal</th><th>Deskripsi</th></tr>`;
+        logs.forEach(l => { html += `<tr><td>${l.title}</td><td>${l.category}</td><td>${l.completedAt}</td><td>${l.description || '-'}</td></tr>`; });
         html += `</table>`;
       }
     });
+    const totalYear = workLogs.filter(w => new Date(w.completedAt).getFullYear() === year).length;
+    html += `<hr style="margin-top:32px"><p><strong>Total pekerjaan selesai di ${year}: ${totalYear}</strong></p>`;
     html += `</body></html>`;
     return html;
   };
