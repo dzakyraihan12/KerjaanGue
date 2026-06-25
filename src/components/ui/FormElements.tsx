@@ -10,17 +10,19 @@ interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
 }
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(
-  ({ className, label, ...props }, ref) => (
+  ({ className, label, type, ...props }, ref) => (
     <div className="space-y-2">
       {label && <label className="text-[11px] font-semibold text-foreground/70">{label}</label>}
       <input
         ref={ref}
+        type={type}
         className={cn(
           'flex h-11 w-full rounded-xl bg-surface-secondary px-4 text-[13px] font-medium',
           'transition-all duration-200 border border-border/50',
           'placeholder:text-muted-foreground/30',
           'focus:outline-none focus:bg-surface focus:border-primary/60 focus:ring-[3px] focus:ring-primary/8',
           'hover:border-border/80',
+          type === 'date' && 'appearance-none max-w-full',
           className
         )}
         {...props}

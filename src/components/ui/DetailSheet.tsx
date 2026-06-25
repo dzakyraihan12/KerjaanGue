@@ -29,14 +29,17 @@ interface DetailSheetProps {
 
 export function DetailSheet({ open, onClose, item, type }: DetailSheetProps) {
   const [newSubtask, setNewSubtask] = useState('');
-  const { addSubtask, toggleSubtask, deleteSubtask } = useStore();
+  const { addSubtask, toggleSubtask, deleteSubtask, todos } = useStore();
 
   if (!item) return null;
 
-  const cat = CATEGORY_META[item.category];
   const isTodo = type === 'todo';
-  const todo = isTodo ? (item as Todo) : null;
-  const worklog = !isTodo ? (item as WorkLog) : null;
+  // Use live store data so subtask toggles reflect immediately
+  const liveItem = isTodo ? (todos.find(t => t.id === item.id) as Todo | undefined) || item : item;
+
+  const cat = CATEGORY_META[liveItem.category];
+  const todo = isTodo ? (liveItem as Todo) : null;
+  const worklog = !isTodo ? (liveItem as WorkLog) : null;
   const isOverdue = todo?.dueDate && !todo.completed && todo.dueDate < new Date().toISOString().slice(0, 10);
   const subtasks = todo?.subtasks || [];
   const subtasksDone = subtasks.filter(s => s.completed).length;
@@ -51,17 +54,9 @@ export function DetailSheet({ open, onClose, item, type }: DetailSheetProps) {
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: '100%', opacity: 0 }}
             transition={{ type: 'spring', damping: 30, stiffness: 320 }}
-            drag="y"
-            dragConstraints={{ top: 0, bottom: 0 }}
-            dragElastic={{ top: 0, bottom: 0.6 }}
-            onDragEnd={(_, info) => { if (info.offset.y > 100 || info.velocity.y > 500) onClose(); }}
             className="relative z-10 w-full max-w-lg max-h-[85dvh] overflow-hidden bg-surface rounded-t-[24px] sm:rounded-[24px] shadow-float border border-border/20"
           >
-            <div className="flex justify-center pt-3 sm:hidden cursor-grab active:cursor-grabbing">
-              <div className="h-[5px] w-10 rounded-full bg-foreground/15" />
-            </div>
-
-            <div className="flex items-start justify-between px-5 pt-4 pb-2">
+            <div className="flex items-start justify-between px-5 pt-5 pb-2">
               <div className="flex-1 pr-4">
                 <div className="flex items-center gap-2 mb-2 flex-wrap">
                   <span className={cn('inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold', cat.color)}>{cat.icon} {cat.label}</span>
@@ -69,7 +64,7 @@ export function DetailSheet({ open, onClose, item, type }: DetailSheetProps) {
                   {isOverdue && <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold text-red-500 bg-red-500/10"><AlertTriangle className="h-3 w-3" /> Overdue</span>}
                   {todo?.recurring && <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold text-purple-500 bg-purple-500/10"><Repeat className="h-3 w-3" /> {todo.recurring}</span>}
                 </div>
-                <h2 className={cn('text-[16px] font-bold tracking-tight leading-snug', todo?.completed && 'line-through text-muted-foreground/50')}>{item.title}</h2>
+                <h2 className={cn('text-[16px] font-bold tracking-tight leading-snug', todo?.completed && 'line-through text-muted-foreground/50')}>{liveItem.title}</h2>
               </div>
               <button onClick={onClose} className="h-8 w-8 rounded-full bg-surface-secondary flex items-center justify-center hover:bg-surface-tertiary active:scale-90 border border-border/20 shrink-0">
                 <X className="h-4 w-4 text-muted-foreground/60" />
@@ -77,16 +72,15 @@ export function DetailSheet({ open, onClose, item, type }: DetailSheetProps) {
             </div>
 
             <div className="px-5 pb-8 overflow-y-auto space-y-4" style={{ maxHeight: 'calc(85dvh - 80px)', paddingBottom: 'max(2rem, env(safe-area-inset-bottom, 2rem))' }}>
-              {item.description && (
+              {liveItem.description && (
                 <div className="bg-surface-secondary rounded-xl p-4 border border-border/20">
-                  <p className="text-[12px] text-foreground/70 leading-relaxed whitespace-pre-wrap">{item.description}</p>
+                  <p className="text-[12px] text-foreground/70 leading-relaxed whitespace-pre-wrap">{liveItem.description}</p>
                 </div>
               )}
 
-              {/* Tags */}
-              {item.tags && item.tags.length > 0 && (
+              {liveItem.tags && liveItem.tags.length > 0 && (
                 <div className="flex gap-1.5 flex-wrap">
-                  {item.tags.map(tag => (
+                  {liveItem.tags.map(tag => (
                     <span key={tag} className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[9px] font-bold">#{tag}</span>
                   ))}
                 </div>
@@ -107,11 +101,15 @@ export function DetailSheet({ open, onClose, item, type }: DetailSheetProps) {
                   <div className="space-y-1">
                     {subtasks.map(st => (
                       <div key={st.id} className="flex items-center gap-2 py-1.5 group">
-                        <button onClick={() => toggleSubtask(todo.id, st.id)} className={cn('h-4 w-4 rounded border-[1.5px] flex items-center justify-center shrink-0 transition-all', st.completed ? 'bg-emerald-500 border-emerald-500' : 'border-border hover:border-primary/40')}>
-                          {st.completed && <Check className="h-2.5 w-2.5 text-white" />}
+                        <button
+                          type="button"
+                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleSubtask(todo.id, st.id); }}
+                          className={cn('h-5 w-5 rounded border-[1.5px] flex items-center justify-center shrink-0 transition-all active:scale-90', st.completed ? 'bg-emerald-500 border-emerald-500' : 'border-border hover:border-primary/40')}
+                        >
+                          {st.completed && <Check className="h-3 w-3 text-white" />}
                         </button>
                         <span className={cn('text-[12px] flex-1', st.completed && 'line-through text-muted-foreground/40')}>{st.title}</span>
-                        <button onClick={() => deleteSubtask(todo.id, st.id)} className="text-[14px] text-muted-foreground/20 hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity">×</button>
+                        <button type="button" onClick={() => deleteSubtask(todo.id, st.id)} className="text-[16px] text-muted-foreground/30 hover:text-destructive active:scale-90 px-1">×</button>
                       </div>
                     ))}
                   </div>
@@ -137,7 +135,7 @@ export function DetailSheet({ open, onClose, item, type }: DetailSheetProps) {
                     <MetaRow icon={<Clock className="h-3.5 w-3.5 text-muted-foreground/50" />} label="Dibuat" value={formatRelativeDate(todo.createdAt)} />
                   </>
                 )}
-                <MetaRow icon={<Clock className="h-3.5 w-3.5 text-muted-foreground/50" />} label="Dicatat" value={formatDate(item.createdAt)} />
+                <MetaRow icon={<Clock className="h-3.5 w-3.5 text-muted-foreground/50" />} label="Dicatat" value={formatDate(liveItem.createdAt)} />
               </div>
             </div>
           </motion.div>

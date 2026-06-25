@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { motion, AnimatePresence, PanInfo } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, Pencil, Trash2, Calendar, Briefcase, User, DollarSign, BookOpen, FolderOpen, Search, X, CheckCheck, ChevronLeft, ChevronRight, ChevronsDown } from 'lucide-react';
 import { useStore } from '@/store';
 import { useToast } from '@/components/ui/Toast';
@@ -13,7 +13,9 @@ import { DetailSheet } from '@/components/ui/DetailSheet';
 import { Input, Textarea, Select } from '@/components/ui/FormElements';
 import { ProgressBar } from '@/components/ui/Progress';
 import { cn, formatDate } from '@/lib/utils';
+import { SwipeableItem } from '@/components/ui/SwipeableItem';
 import { haptic } from '@/lib/haptics';
+
 import type { Quarter, Category, WorkLog } from '@/types';
 
 const QUARTERS: Quarter[] = ['Q1', 'Q2', 'Q3', 'Q4'];
@@ -44,41 +46,6 @@ const CATEGORY_BORDER: Record<Category, string> = {
   belajar: 'category-border-belajar',
 };
 
-function SwipeableCard({ children, onDelete, disabled }: { children: React.ReactNode; onDelete: () => void; disabled?: boolean }) {
-  const [isDragging, setIsDragging] = useState(false);
-
-  const handleDragStart = () => setIsDragging(true);
-  const handleDragEnd = (_: unknown, info: PanInfo) => {
-    setIsDragging(false);
-    if (info.offset.x < -100 && !disabled) {
-      haptic('medium');
-      onDelete();
-    }
-  };
-
-  if (disabled) return <>{children}</>;
-
-  return (
-    <div className="relative">
-      {isDragging && (
-        <div className="absolute inset-0 rounded-2xl bg-gradient-to-l from-red-500 via-red-400 to-transparent flex items-center justify-end pr-5 pointer-events-none">
-          <Trash2 className="h-4 w-4 text-white" />
-        </div>
-      )}
-      <motion.div
-        drag="x"
-        dragConstraints={{ left: -100, right: 0 }}
-        dragElastic={{ left: 0.2, right: 0 }}
-        onDragStart={handleDragStart}
-        onDragEnd={handleDragEnd}
-        style={{ touchAction: 'pan-y' }}
-      >
-        {children}
-      </motion.div>
-    </div>
-  );
-}
-
 export function QuarterlyPage() {
   const [activeYear, setActiveYear] = useState(new Date().getFullYear());
   const [activeQ, setActiveQ] = useState<Quarter>(() => {
@@ -99,16 +66,15 @@ export function QuarterlyPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showAll, setShowAll] = useState(false);
 
-  const { getWorkLogsByQuarter, addWorkLog, updateWorkLog, deleteWorkLog, batchDeleteWorkLogs, undoDelete, getQuarterCount } = useStore();
+  const { workLogs, addWorkLog, updateWorkLog, deleteWorkLog, batchDeleteWorkLogs, undoDelete } = useStore();
   const { toast } = useToast();
 
   const logs = useMemo(() => {
-    return getWorkLogsByQuarter(activeQ).filter(l => {
-      const year = new Date(l.completedAt).getFullYear();
-      return year === activeYear;
-    });
-  }, [getWorkLogsByQuarter, activeQ, activeYear]);
-  const totalAll = QUARTERS.reduce((sum, q) => sum + getWorkLogsByQuarter(q).filter(l => new Date(l.completedAt).getFullYear() === activeYear).length, 0);
+    return workLogs
+      .filter(w => w.quarter === activeQ && new Date(w.completedAt).getFullYear() === activeYear)
+      .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
+  }, [workLogs, activeQ, activeYear]);
+  const totalAll = useMemo(() => QUARTERS.reduce((sum, q) => sum + workLogs.filter(w => w.quarter === q && new Date(w.completedAt).getFullYear() === activeYear).length, 0), [workLogs, activeYear]);
 
   const filteredLogs = useMemo(() => {
     let result = logs;
@@ -130,6 +96,8 @@ export function QuarterlyPage() {
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<Category>('pekerjaan');
   const [completedAt, setCompletedAt] = useState(new Date().toISOString().slice(0, 10));
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkText, setBulkText] = useState('');
 
   const openAdd = useCallback(() => {
     setEditLog(null);
@@ -137,6 +105,8 @@ export function QuarterlyPage() {
     setDescription('');
     setCategory('pekerjaan');
     setCompletedAt(new Date().toISOString().slice(0, 10));
+    setBulkMode(false);
+    setBulkText('');
     setFormOpen(true);
   }, []);
 
@@ -190,6 +160,18 @@ export function QuarterlyPage() {
     toast('Catatan dihapus', 'error', () => { undoDelete(); toast('Berhasil di-undo!'); });
   };
 
+  const handleBulkAdd = () => {
+    const lines = bulkText.split('\n').map(l => l.trim()).filter(Boolean);
+    if (lines.length === 0) return;
+    lines.forEach(line => {
+      addWorkLog({ title: line, description: '', category, quarter: activeQ, completedAt });
+    });
+    toast(`${lines.length} catatan ditambahkan`);
+    setFormOpen(false);
+    setBulkMode(false);
+    setBulkText('');
+  };
+
   const toggleSelect = (id: string) => {
     setSelected(prev => {
       const next = new Set(prev);
@@ -217,14 +199,14 @@ export function QuarterlyPage() {
     <div className="px-4 pt-4 pb-4 space-y-4">
       {/* Year + Quarter Tabs */}
       <div className="flex items-center gap-2">
-        <button onClick={() => setActiveYear(y => y - 1)} className="h-8 w-8 rounded-lg bg-surface-secondary border border-border/30 flex items-center justify-center active:scale-90">
+        <button onClick={() => setActiveYear(y => y - 1)} className="h-8 w-8 rounded-lg bg-surface-tertiary border border-border/40 flex items-center justify-center active:scale-90">
           <ChevronLeft className="h-3.5 w-3.5 text-muted-foreground/50" />
         </button>
         <span className="text-[13px] font-bold text-foreground min-w-[44px] text-center">{activeYear}</span>
-        <button onClick={() => setActiveYear(y => y + 1)} className="h-8 w-8 rounded-lg bg-surface-secondary border border-border/30 flex items-center justify-center active:scale-90">
+        <button onClick={() => setActiveYear(y => y + 1)} className="h-8 w-8 rounded-lg bg-surface-tertiary border border-border/40 flex items-center justify-center active:scale-90">
           <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50" />
         </button>
-        <div className="flex-1 flex gap-1 p-1 bg-surface rounded-xl border border-border/30 shadow-subtle ml-2">
+        <div className="flex-1 flex gap-1 p-1 bg-surface-tertiary rounded-xl border border-border/40 ml-2">
         {QUARTERS.map((q) => (
           <button
             key={q}
@@ -386,7 +368,7 @@ export function QuarterlyPage() {
           ) : (
             visibleLogs.map((log, i) => (
               <motion.div key={log.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: -80, height: 0 }} transition={{ delay: i * 0.03 }}>
-                <SwipeableCard onDelete={() => handleSwipeDelete(log.id)} disabled={batchMode}>
+                <SwipeableItem onDelete={() => handleSwipeDelete(log.id)} onEdit={() => openEdit(log)} disabled={batchMode}>
                   <Card
                     className={cn(
                       '!p-0 overflow-hidden cursor-pointer hover:shadow-elevated transition-shadow !rounded-2xl',
@@ -431,7 +413,7 @@ export function QuarterlyPage() {
                       )}
                     </div>
                   </Card>
-                </SwipeableCard>
+                </SwipeableItem>
               </motion.div>
             ))
           )}
@@ -465,13 +447,39 @@ export function QuarterlyPage() {
 
       {/* Form Modal */}
       <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editLog ? 'Edit Catatan' : 'Tambah Catatan'}>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <Input label="Judul Pekerjaan" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Apa yang sudah diselesaikan?" required />
-          <Textarea label="Deskripsi (opsional)" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Detail singkat..." />
-          <Select label="Kategori" options={CATEGORY_OPTIONS} value={category} onChange={(e) => setCategory(e.target.value as Category)} />
-          <Input label="Tanggal Selesai" type="date" value={completedAt} onChange={(e) => setCompletedAt(e.target.value)} />
-          <Button type="submit" size="lg" className="w-full mt-2">{editLog ? 'Simpan Perubahan' : 'Tambah Catatan'}</Button>
-        </form>
+        {!editLog && !bulkMode ? (
+          <div className="space-y-4">
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <Input label="Judul Pekerjaan" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Apa yang sudah diselesaikan?" required />
+              <Textarea label="Deskripsi (opsional)" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Detail singkat..." />
+              <Select label="Kategori" options={CATEGORY_OPTIONS} value={category} onChange={(e) => setCategory(e.target.value as Category)} />
+              <Input label="Tanggal Selesai" type="date" value={completedAt} onChange={(e) => setCompletedAt(e.target.value)} />
+              <Button type="submit" size="lg" className="w-full mt-2">Tambah Catatan</Button>
+            </form>
+            <button onClick={() => setBulkMode(true)} className="w-full text-center text-[11px] text-primary font-bold py-2">
+              + Tambah banyak sekaligus (Bulk)
+            </button>
+          </div>
+        ) : !editLog && bulkMode ? (
+          <div className="space-y-4">
+            <p className="text-[11px] text-muted-foreground/60">Tulis satu catatan per baris:</p>
+            <Textarea value={bulkText} onChange={(e) => setBulkText(e.target.value)} placeholder={"Deploy fitur A\nFix bug login\nMeeting dengan tim"} className="min-h-[120px]" />
+            <Select label="Kategori" options={CATEGORY_OPTIONS} value={category} onChange={(e) => setCategory(e.target.value as Category)} />
+            <Input label="Tanggal Selesai" type="date" value={completedAt} onChange={(e) => setCompletedAt(e.target.value)} />
+            <Button size="lg" className="w-full" onClick={handleBulkAdd}>Tambah {bulkText.split('\n').filter(l => l.trim()).length} Catatan</Button>
+            <button onClick={() => setBulkMode(false)} className="w-full text-center text-[11px] text-muted-foreground/50 font-medium py-1">
+              ← Kembali ke form biasa
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <Input label="Judul Pekerjaan" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Apa yang sudah diselesaikan?" required />
+            <Textarea label="Deskripsi (opsional)" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Detail singkat..." />
+            <Select label="Kategori" options={CATEGORY_OPTIONS} value={category} onChange={(e) => setCategory(e.target.value as Category)} />
+            <Input label="Tanggal Selesai" type="date" value={completedAt} onChange={(e) => setCompletedAt(e.target.value)} />
+            <Button type="submit" size="lg" className="w-full mt-2">Simpan Perubahan</Button>
+          </form>
+        )}
       </Modal>
 
       {/* Confirm Delete */}

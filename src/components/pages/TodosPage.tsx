@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { motion, AnimatePresence, PanInfo } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { Plus, Pencil, Trash2, Check, ListTodo, Sparkles, Search, X, CheckCheck, AlertTriangle, CalendarClock, GripVertical, ChevronsDown } from 'lucide-react';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
@@ -18,6 +18,7 @@ import { ProgressBar } from '@/components/ui/Progress';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import { haptic } from '@/lib/haptics';
 import { useConfetti } from '@/lib/confetti';
+import { SwipeableItem } from '@/components/ui/SwipeableItem';
 import type { Category, Priority, Todo, RecurringType } from '@/types';
 
 const CATEGORY_OPTIONS = [
@@ -74,41 +75,6 @@ function formatDueDate(dueDate: string): string {
   return new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short' }).format(new Date(dueDate));
 }
 
-function SwipeableCard({ children, onDelete, disabled }: { children: React.ReactNode; onDelete: () => void; disabled?: boolean }) {
-  const [isDragging, setIsDragging] = useState(false);
-
-  const handleDragStart = () => setIsDragging(true);
-  const handleDragEnd = (_: unknown, info: PanInfo) => {
-    setIsDragging(false);
-    if (info.offset.x < -100 && !disabled) {
-      haptic('medium');
-      onDelete();
-    }
-  };
-
-  if (disabled) return <>{children}</>;
-
-  return (
-    <div className="relative">
-      {isDragging && (
-        <div className="absolute inset-0 rounded-2xl bg-gradient-to-l from-red-500 via-red-400 to-transparent flex items-center justify-end pr-5 pointer-events-none">
-          <Trash2 className="h-4 w-4 text-white" />
-        </div>
-      )}
-      <motion.div
-        drag="x"
-        dragConstraints={{ left: -100, right: 0 }}
-        dragElastic={{ left: 0.2, right: 0 }}
-        onDragStart={handleDragStart}
-        onDragEnd={handleDragEnd}
-        style={{ touchAction: 'pan-y' }}
-      >
-        {children}
-      </motion.div>
-    </div>
-  );
-}
-
 export function TodosPage() {
   const [filter, setFilter] = useState<FilterTab>('all');
   const [formOpen, setFormOpen] = useState(false);
@@ -155,6 +121,8 @@ export function TodosPage() {
   const [priority, setPriority] = useState<Priority>('medium');
   const [dueDate, setDueDate] = useState('');
   const [recurring, setRecurring] = useState<RecurringType>(null);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkText, setBulkText] = useState('');
 
   const openAdd = useCallback(() => {
     setEditTodo(null);
@@ -164,6 +132,8 @@ export function TodosPage() {
     setPriority('medium');
     setDueDate('');
     setRecurring(null);
+    setBulkMode(false);
+    setBulkText('');
     setFormOpen(true);
   }, []);
 
@@ -222,6 +192,18 @@ export function TodosPage() {
   const handleSwipeDelete = (id: string) => {
     deleteTodo(id);
     toast('Tugas dihapus', 'error', () => { undoDelete(); toast('Berhasil di-undo!'); });
+  };
+
+  const handleBulkAdd = () => {
+    const lines = bulkText.split('\n').map(l => l.trim()).filter(Boolean);
+    if (lines.length === 0) return;
+    lines.forEach(line => {
+      addTodo({ title: line, description: '', category, priority });
+    });
+    toast(`${lines.length} tugas ditambahkan`);
+    setFormOpen(false);
+    setBulkMode(false);
+    setBulkText('');
   };
 
   const toggleSelect = (id: string) => {
@@ -407,7 +389,7 @@ export function TodosPage() {
           ) : (
             visibleItems.map((todo, i) => (
               <motion.div key={todo.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: -80, height: 0 }} transition={{ delay: i * 0.02 }} layout>
-                <SwipeableCard onDelete={() => handleSwipeDelete(todo.id)} disabled={batchMode}>
+                <SwipeableItem onDelete={() => handleSwipeDelete(todo.id)} onEdit={() => openEdit(todo)} disabled={batchMode}>
                   <Card
                     className={cn(
                       '!p-0 overflow-hidden cursor-pointer hover:shadow-elevated transition-shadow !rounded-2xl',
@@ -481,7 +463,7 @@ export function TodosPage() {
                       )}
                     </div>
                   </Card>
-                </SwipeableCard>
+                </SwipeableItem>
               </motion.div>
             ))
           )}
@@ -517,15 +499,43 @@ export function TodosPage() {
 
       {/* Form Modal */}
       <Modal open={formOpen} onClose={() => setFormOpen(false)} title={editTodo ? 'Edit Tugas' : 'Tambah Tugas'}>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <Input label="Judul Tugas" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Apa yang mau dikerjakan?" required />
-          <Textarea label="Deskripsi (opsional)" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Detail singkat..." />
-          <Select label="Kategori" options={CATEGORY_OPTIONS} value={category} onChange={(e) => setCategory(e.target.value as Category)} />
-          <Select label="Prioritas" options={PRIORITY_OPTIONS} value={priority} onChange={(e) => setPriority(e.target.value as Priority)} />
-          <Input label="Deadline (opsional)" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
-          <Select label="Recurring" options={RECURRING_OPTIONS} value={recurring || ''} onChange={(e) => setRecurring((e.target.value || null) as RecurringType)} />
-          <Button type="submit" size="lg" className="w-full mt-2">{editTodo ? 'Simpan Perubahan' : 'Tambah Tugas'}</Button>
-        </form>
+        {!editTodo && !bulkMode ? (
+          <div className="space-y-4">
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <Input label="Judul Tugas" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Apa yang mau dikerjakan?" required />
+              <Textarea label="Deskripsi (opsional)" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Detail singkat..." />
+              <Select label="Kategori" options={CATEGORY_OPTIONS} value={category} onChange={(e) => setCategory(e.target.value as Category)} />
+              <Select label="Prioritas" options={PRIORITY_OPTIONS} value={priority} onChange={(e) => setPriority(e.target.value as Priority)} />
+              <Input label="Deadline (opsional)" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+              <Select label="Recurring" options={RECURRING_OPTIONS} value={recurring || ''} onChange={(e) => setRecurring((e.target.value || null) as RecurringType)} />
+              <Button type="submit" size="lg" className="w-full mt-2">Tambah Tugas</Button>
+            </form>
+            <button onClick={() => setBulkMode(true)} className="w-full text-center text-[11px] text-primary font-bold py-2">
+              + Tambah banyak sekaligus (Bulk)
+            </button>
+          </div>
+        ) : !editTodo && bulkMode ? (
+          <div className="space-y-4">
+            <p className="text-[11px] text-muted-foreground/60">Tulis satu tugas per baris:</p>
+            <Textarea value={bulkText} onChange={(e) => setBulkText(e.target.value)} placeholder={"Buat laporan\nReview PR\nMeeting jam 2"} className="min-h-[120px]" />
+            <Select label="Kategori" options={CATEGORY_OPTIONS} value={category} onChange={(e) => setCategory(e.target.value as Category)} />
+            <Select label="Prioritas" options={PRIORITY_OPTIONS} value={priority} onChange={(e) => setPriority(e.target.value as Priority)} />
+            <Button size="lg" className="w-full" onClick={handleBulkAdd}>Tambah {bulkText.split('\n').filter(l => l.trim()).length} Tugas</Button>
+            <button onClick={() => setBulkMode(false)} className="w-full text-center text-[11px] text-muted-foreground/50 font-medium py-1">
+              ← Kembali ke form biasa
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <Input label="Judul Tugas" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Apa yang mau dikerjakan?" required />
+            <Textarea label="Deskripsi (opsional)" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Detail singkat..." />
+            <Select label="Kategori" options={CATEGORY_OPTIONS} value={category} onChange={(e) => setCategory(e.target.value as Category)} />
+            <Select label="Prioritas" options={PRIORITY_OPTIONS} value={priority} onChange={(e) => setPriority(e.target.value as Priority)} />
+            <Input label="Deadline (opsional)" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+            <Select label="Recurring" options={RECURRING_OPTIONS} value={recurring || ''} onChange={(e) => setRecurring((e.target.value || null) as RecurringType)} />
+            <Button type="submit" size="lg" className="w-full mt-2">Simpan Perubahan</Button>
+          </form>
+        )}
       </Modal>
 
       {/* Confirm Delete */}

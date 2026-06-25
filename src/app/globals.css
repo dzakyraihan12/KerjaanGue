@@ -177,6 +177,15 @@ html.transitioning, html.transitioning *, html.transitioning *::before, html.tra
   transition: background-color 0.4s ease, border-color 0.4s ease, color 0.3s ease, box-shadow 0.4s ease !important;
 }
 
+input[type="date"] {
+  -webkit-appearance: none;
+  min-width: 0;
+  max-width: 100%;
+}
+input[type="date"]::-webkit-date-and-time-value {
+  text-align: left;
+}
+
 @keyframes checkmark-pop {
   0% { transform: scale(0.6); opacity: 0; }
   50% { transform: scale(1.2); }
